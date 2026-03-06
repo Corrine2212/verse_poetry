@@ -66,7 +66,6 @@
     font-style: italic;
     color: var(--gold);
     letter-spacing: 0.02em;
-    margin-right: 25px
   }
 
   .nav-tabs {
@@ -500,13 +499,117 @@
     min-height: 80px;
   }
 
-  .ai-response.loading::after {
-    content: '▋';
-    animation: blink 0.8s infinite;
+  @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+
+  /* Feedback sections */
+  .feedback-section {
+    margin-bottom: 18px;
+    padding-bottom: 18px;
+    border-bottom: 1px solid var(--border);
+  }
+  .feedback-section:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
+
+  .feedback-label {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.2em;
     color: var(--gold);
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 
-  @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+  .feedback-label .score {
+    display: inline-flex;
+    gap: 2px;
+    margin-left: 4px;
+  }
+
+  .score-pip {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--border);
+  }
+  .score-pip.filled { background: var(--gold); }
+
+  .feedback-text {
+    color: var(--text2);
+    font-size: 15px;
+    line-height: 1.85;
+  }
+
+  .feedback-suggestion {
+    background: var(--bg3);
+    border-left: 3px solid var(--gold);
+    border-radius: 0 4px 4px 0;
+    padding: 12px 14px;
+    margin-top: 10px;
+    font-style: italic;
+    color: var(--text);
+    font-size: 15px;
+    line-height: 1.85;
+  }
+
+  .apply-btn {
+    margin-top: 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 14px;
+    border-radius: 3px;
+    font-family: 'EB Garamond', serif;
+    font-size: 14px;
+    cursor: pointer;
+    border: 1px solid var(--gold);
+    background: rgba(201,168,76,0.08);
+    color: var(--gold);
+    transition: all 0.2s;
+  }
+  .apply-btn:hover { background: rgba(201,168,76,0.18); }
+
+  /* Continuation preview */
+  .continuation-preview {
+    display: none;
+    background: var(--bg3);
+    border: 1px dashed var(--gold);
+    border-radius: 4px;
+    padding: 16px 20px;
+    margin: 0 0 0 0;
+    font-family: 'Courier Prime', monospace;
+    font-size: 15px;
+    line-height: 2;
+    color: var(--gold2);
+    font-style: italic;
+    white-space: pre-line;
+    position: relative;
+  }
+  .continuation-preview.visible { display: block; }
+
+  .continuation-label {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.2em;
+    color: var(--text3);
+    margin-bottom: 10px;
+  }
+
+  .continuation-actions {
+    display: none;
+    gap: 8px;
+    padding: 10px 16px;
+    border-top: 1px solid var(--border);
+    background: var(--bg3);
+    border-radius: 0 0 4px 4px;
+  }
+  .continuation-actions.visible { display: flex; }
+
+  .cursor-blink::after {
+    content: '▋';
+    animation: blink 0.7s infinite;
+    color: var(--gold);
+    font-style: normal;
+  }
 
   .style-select {
     background: var(--surface2);
@@ -793,19 +896,33 @@ To where it bent in the undergrowth;</div>
             <button class="heart-btn" id="save-poem-btn" onclick="savePoemDraft()" title="Save poem">🤍</button>
           </div>
           <textarea class="write-textarea" id="poem-draft" placeholder="Begin your poem here...&#10;&#10;Let the words arrive slowly,&#10;without force."></textarea>
+
+          <!-- Continuation preview appears here, inline below the editor -->
+          <div id="continuation-wrap" style="border-top: 1px solid var(--border);">
+            <div class="continuation-preview" id="continuation-preview">
+              <div class="continuation-label">Suggested continuation</div>
+              <div id="continuation-text"></div>
+            </div>
+            <div class="continuation-actions" id="continuation-actions">
+              <button class="btn btn-gold" onclick="acceptContinuation()">✓ Add to poem</button>
+              <button class="btn" onclick="retryContinuation()">↺ Try again</button>
+              <button class="btn" onclick="dismissContinuation()">✕ Dismiss</button>
+            </div>
+          </div>
+
           <div class="write-controls">
-            <button class="btn btn-gold" onclick="analysePoem()">✦ Analyse & Improve</button>
-            <button class="btn" onclick="continuePoem()">Continue →</button>
+            <button class="btn btn-gold" onclick="analysePoem()" id="analyse-btn">✦ Analyse & Improve</button>
+            <button class="btn" onclick="continuePoem()" id="continue-btn">Continue →</button>
             <button class="btn" onclick="clearDraft()">Clear</button>
           </div>
         </div>
 
         <div class="write-panel">
           <div class="panel-header">
-            <span class="panel-title">AI Feedback</span>
+            <span class="panel-title" id="feedback-panel-title">AI Feedback</span>
           </div>
           <div class="ai-response" id="ai-feedback">
-            <span style="color:var(--text3);font-style:italic">Write a few lines and press "Analyse & Improve" — I'll offer thoughts on rhythm, imagery, and flow.</span>
+            <span style="color:var(--text3);font-style:italic">Write a few lines and press "Analyse & Improve" — I'll give structured feedback on your poem's strengths and how to develop it.</span>
           </div>
         </div>
       </div>
@@ -1332,9 +1449,48 @@ function startWritingForm(name) {
 }
 
 // ===== AI WRITE =====
-async function callClaude(prompt) {
+let pendingContinuation = '';
+
+function setButtonLoading(id, loading, originalText) {
+  const btn = document.getElementById(id);
+  if (!btn) return;
+  btn.disabled = loading;
+  btn.textContent = loading ? '···' : originalText;
+  btn.style.opacity = loading ? '0.6' : '1';
+}
+
+async function analysePoem() {
+  const draft = document.getElementById('poem-draft').value.trim();
+  if (!draft) { alert('Write something first!'); return; }
+
+  const form = document.getElementById('poem-form-select').value;
+  const style = document.getElementById('poet-style-select').value;
+
+  setButtonLoading('analyse-btn', true, '✦ Analyse & Improve');
+  document.getElementById('feedback-panel-title').textContent = 'AI Feedback';
+
   const el = document.getElementById('ai-feedback');
   el.innerHTML = '<div class="loading-dots"><span>·</span><span>·</span><span>·</span></div>';
+
+  const systemPrompt = `You are a thoughtful, encouraging poetry mentor with deep knowledge of craft. 
+You give structured, specific feedback. Always respond in this exact JSON format:
+{
+  "rhythm": { "score": 3, "text": "..." },
+  "imagery": { "score": 4, "text": "..." },
+  "emotion": { "score": 4, "text": "..." },
+  "craft": { "text": "...", "suggestion": "..." }
+}
+Scores are 1–5. 
+- "rhythm": comment on metre, line breaks, pace, breath. ${form ? `Check adherence to ${form} structure.` : ''}
+- "imagery": comment on specific images, sensory detail, originality.
+- "emotion": comment on emotional resonance, vulnerability, impact.
+- "craft": one specific actionable suggestion. In "suggestion", rewrite one line or image from the poem as an example of the improvement.
+Be warm, specific, and honest. Never vague. Keep each text under 60 words.`;
+
+  let userPrompt = `Analyse this poem.`;
+  if (form) userPrompt += ` Form: ${form}.`;
+  if (style) userPrompt += ` Style: like ${style}.`;
+  userPrompt += `\n\nPoem:\n${draft}`;
 
   try {
     const response = await fetch('https://api.anthropic.com/v1/messages', {
@@ -1343,49 +1499,201 @@ async function callClaude(prompt) {
       body: JSON.stringify({
         model: 'claude-sonnet-4-20250514',
         max_tokens: 1000,
+        system: systemPrompt,
+        messages: [{ role: 'user', content: userPrompt }]
+      })
+    });
+
+    const data = await response.json();
+    const raw = data.content?.map(b => b.text || '').join('') || '{}';
+    const clean = raw.replace(/```json|```/g, '').trim();
+    const fb = JSON.parse(clean);
+
+    const scoreHTML = (n) => Array.from({length: 5}, (_, i) =>
+      `<span class="score-pip ${i < n ? 'filled' : ''}"></span>`
+    ).join('');
+
+    el.innerHTML = `
+      <div class="feedback-section">
+        <div class="feedback-label">Rhythm & Flow <span class="score">${scoreHTML(fb.rhythm?.score)}</span></div>
+        <div class="feedback-text">${fb.rhythm?.text || ''}</div>
+      </div>
+      <div class="feedback-section">
+        <div class="feedback-label">Imagery <span class="score">${scoreHTML(fb.imagery?.score)}</span></div>
+        <div class="feedback-text">${fb.imagery?.text || ''}</div>
+      </div>
+      <div class="feedback-section">
+        <div class="feedback-label">Emotional Impact <span class="score">${scoreHTML(fb.emotion?.score)}</span></div>
+        <div class="feedback-text">${fb.emotion?.text || ''}</div>
+      </div>
+      <div class="feedback-section">
+        <div class="feedback-label">Craft Suggestion</div>
+        <div class="feedback-text">${fb.craft?.text || ''}</div>
+        ${fb.craft?.suggestion ? `
+          <div class="feedback-suggestion">${fb.craft.suggestion}</div>
+          <button class="apply-btn" onclick="applySuggestion(${JSON.stringify(fb.craft.suggestion).replace(/"/g, '&quot;')})">
+            ✦ Apply this to my poem
+          </button>` : ''}
+      </div>
+    `;
+
+  } catch (err) {
+    el.innerHTML = '<span style="color:var(--text3)">Could not connect to AI. Please try again.</span>';
+  }
+
+  setButtonLoading('analyse-btn', false, '✦ Analyse & Improve');
+}
+
+async function applySuggestion(suggestion) {
+  const draft = document.getElementById('poem-draft').value.trim();
+  if (!draft) return;
+
+  const el = document.getElementById('ai-feedback');
+  document.getElementById('feedback-panel-title').textContent = 'Applying suggestion…';
+  el.innerHTML = '<div class="loading-dots"><span>·</span><span>·</span><span>·</span></div>';
+
+  const prompt = `A poetry mentor suggested this improvement: "${suggestion}"
+
+Apply this suggestion thoughtfully to the poem below. Rewrite the full poem incorporating the change while keeping everything else as close to the original as possible. Output only the revised poem, no explanation.
+
+Original poem:
+${draft}`;
+
+  try {
+    const response = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4-20250514',
+        max_tokens: 800,
         messages: [{ role: 'user', content: prompt }]
       })
     });
     const data = await response.json();
-    const text = data.content?.map(b => b.text || '').join('') || 'No response received.';
-    el.innerHTML = text.replace(/\n/g, '<br>');
-  } catch (err) {
-    el.innerHTML = '<span style="color:var(--text3)">Could not connect to AI. Please try again.</span>';
+    const revised = data.content?.map(b => b.text || '').join('').trim() || '';
+
+    // Show revised poem in feedback panel with accept/reject
+    document.getElementById('feedback-panel-title').textContent = 'Revised Poem';
+    el.innerHTML = `
+      <div style="font-style:italic;white-space:pre-line;color:var(--text);line-height:2;font-size:16px;margin-bottom:20px">${revised}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-gold" onclick="acceptRevision(${JSON.stringify(revised).replace(/"/g,'&quot;')})">✓ Replace my poem</button>
+        <button class="btn" onclick="analysePoem()">✕ Keep original</button>
+      </div>
+    `;
+  } catch(err) {
+    el.innerHTML = '<span style="color:var(--text3)">Could not apply suggestion. Please try again.</span>';
+    document.getElementById('feedback-panel-title').textContent = 'AI Feedback';
   }
 }
 
-function analysePoem() {
-  const draft = document.getElementById('poem-draft').value.trim();
-  if (!draft) { alert('Write something first!'); return; }
-  const form = document.getElementById('poem-form-select').value;
-  const style = document.getElementById('poet-style-select').value;
-
-  let prompt = `You are a thoughtful poetry mentor with deep knowledge of craft. Analyse this poem and give warm, specific feedback on: rhythm and flow, imagery, emotional impact, and one concrete suggestion to improve it. Be encouraging but honest. Keep your response to around 150 words.\n\n`;
-  if (form) prompt += `The poet is attempting a ${form}.\n`;
-  if (style) prompt += `They are writing in the style of ${style}.\n`;
-  prompt += `\nPoem:\n${draft}`;
-
-  callClaude(prompt);
+function acceptRevision(revised) {
+  document.getElementById('poem-draft').value = revised;
+  document.getElementById('feedback-panel-title').textContent = 'AI Feedback';
+  document.getElementById('ai-feedback').innerHTML = '<span style="color:var(--text3);font-style:italic">Poem updated. Press Analyse & Improve to review your new draft.</span>';
 }
 
-function continuePoem() {
+async function continuePoem() {
   const draft = document.getElementById('poem-draft').value.trim();
   if (!draft) { alert('Write a few lines first!'); return; }
+
   const form = document.getElementById('poem-form-select').value;
   const style = document.getElementById('poet-style-select').value;
 
-  let prompt = `You are a collaborative poet. Continue this poem in the same voice and style. Add 4–6 lines that feel like a natural extension. Only output the continuation — no explanation, no preamble.\n\n`;
-  if (form) prompt += `Form: ${form}\n`;
-  if (style) prompt += `Style: ${style}\n`;
-  prompt += `\nPoem so far:\n${draft}`;
+  // Reset any previous continuation
+  dismissContinuation();
+  setButtonLoading('continue-btn', true, 'Continue →');
 
-  callClaude(prompt);
+  const preview = document.getElementById('continuation-preview');
+  const textEl = document.getElementById('continuation-text');
+  const actions = document.getElementById('continuation-actions');
+
+  preview.classList.add('visible');
+  textEl.textContent = '';
+  textEl.classList.add('cursor-blink');
+  actions.classList.remove('visible');
+
+  const systemPrompt = `You are a collaborative poet. Your job is to continue a poem seamlessly.
+Rules:
+- Match the voice, rhythm, and imagery of the existing lines exactly
+- Add exactly 4–6 lines
+- Do NOT repeat what is already written
+- Do NOT add a title, explanation, or any preamble
+- Output ONLY the continuation lines, nothing else
+${form ? `- The poem is a ${form} — respect its structural rules` : ''}
+${style ? `- Write in the style of ${style}` : ''}`;
+
+  try {
+    const response = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4-20250514',
+        max_tokens: 300,
+        system: systemPrompt,
+        messages: [{ role: 'user', content: `Continue this poem:\n\n${draft}` }]
+      })
+    });
+
+    const data = await response.json();
+    const continuation = data.content?.map(b => b.text || '').join('').trim() || '';
+    pendingContinuation = continuation;
+
+    // Simulate streaming by typing character by character
+    textEl.classList.remove('cursor-blink');
+    await typeText(textEl, continuation);
+    actions.classList.add('visible');
+
+  } catch(err) {
+    textEl.classList.remove('cursor-blink');
+    textEl.textContent = 'Could not connect to AI. Please try again.';
+    textEl.style.color = 'var(--text3)';
+  }
+
+  setButtonLoading('continue-btn', false, 'Continue →');
+}
+
+async function typeText(el, text) {
+  el.textContent = '';
+  const chars = text.split('');
+  for (let i = 0; i < chars.length; i++) {
+    el.textContent += chars[i];
+    // Faster for spaces/newlines, slight pause at punctuation for dramatic effect
+    const delay = /[.!?,\n]/.test(chars[i]) ? 35 : /\s/.test(chars[i]) ? 8 : 18;
+    await new Promise(r => setTimeout(r, delay));
+  }
+}
+
+function acceptContinuation() {
+  if (!pendingContinuation) return;
+  const textarea = document.getElementById('poem-draft');
+  const current = textarea.value.trimEnd();
+  textarea.value = current + '\n' + pendingContinuation;
+  dismissContinuation();
+  // Scroll textarea to bottom
+  textarea.scrollTop = textarea.scrollHeight;
+  pendingContinuation = '';
+}
+
+function retryContinuation() {
+  pendingContinuation = '';
+  continuePoem();
+}
+
+function dismissContinuation() {
+  document.getElementById('continuation-preview').classList.remove('visible');
+  document.getElementById('continuation-actions').classList.remove('visible');
+  document.getElementById('continuation-text').textContent = '';
+  document.getElementById('continuation-text').style.color = '';
+  pendingContinuation = '';
 }
 
 function clearDraft() {
   if (confirm('Clear your poem?')) {
     document.getElementById('poem-draft').value = '';
-    document.getElementById('ai-feedback').innerHTML = '<span style="color:var(--text3);font-style:italic">Write a few lines and press "Analyse & Improve".</span>';
+    dismissContinuation();
+    document.getElementById('ai-feedback').innerHTML = '<span style="color:var(--text3);font-style:italic">Write a few lines and press "Analyse & Improve" — I\'ll give structured feedback on your poem\'s strengths and how to develop it.</span>';
+    document.getElementById('feedback-panel-title').textContent = 'AI Feedback';
   }
 }
 
